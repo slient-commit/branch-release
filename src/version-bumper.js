@@ -29,6 +29,36 @@ function getVersionFromGitTag() {
 }
 
 /**
+ * Compares two "X.Y.Z" versions. Returns -1, 0, or 1.
+ */
+function compareVersions(a, b) {
+  const pa = a.split('.').map(Number), pb = b.split('.').map(Number);
+  for (let i = 0; i < 3; i++) {
+    if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) > (pb[i] || 0) ? 1 : -1;
+  }
+  return 0;
+}
+
+/**
+ * Returns the highest semver among all git tags (e.g. "0.73.0"), or null if
+ * none exist. Scans every tag by semver, not just the most recent ancestor.
+ * @returns {string|null}
+ */
+function getHighestVersionTag() {
+  try {
+    const tags = execSync('git tag', { stdio: ['pipe', 'pipe', 'ignore'] })
+      .toString().split('\n').map((t) => t.trim()).filter(Boolean);
+    const versions = tags
+      .filter((t) => /^v?\d+\.\d+\.\d+$/.test(t))
+      .map((t) => t.replace(/^v/, ''));
+    if (!versions.length) return null;
+    return versions.sort(compareVersions).pop();
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Bumps the version according to semver rules
  * @param {string} currentVersion - e.g., "1.2.3"
  * @param {string} bumpType - "major", "minor", or "patch"
@@ -72,4 +102,4 @@ function updatePackageJson(newVersion, packageJsonPath = 'package.json') {
   }
 }
 
-module.exports = { getCurrentVersion, getVersionFromGitTag, bumpVersion, updatePackageJson };
+module.exports = { getCurrentVersion, getVersionFromGitTag, getHighestVersionTag, compareVersions, bumpVersion, updatePackageJson };

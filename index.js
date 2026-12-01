@@ -2,7 +2,7 @@
 
 const { program } = require('commander');
 const { parseBranchName, extractJiraTicket, extractJiraTickets } = require('./src/branch-parser');
-const { getCurrentVersion, getVersionFromGitTag, bumpVersion, updatePackageJson } = require('./src/version-bumper');
+const { getCurrentVersion, getVersionFromGitTag, getHighestVersionTag, compareVersions, bumpVersion, updatePackageJson } = require('./src/version-bumper');
 const { GiteaClient } = require('./src/gitea-client');
 const { jiraFromEnv } = require('./src/jira-client');
 const { getVersionFromFile, updateVersionFile } = require('./src/version-file');
@@ -25,6 +25,7 @@ program
   .option('--no-package', 'Skip reading/writing package.json (version comes from the latest git tag)')
   .option('--version-file <path>', 'Read/write the version in this file (XML, JSON, or plain) instead of package.json')
   .option('--conventional', 'Compute the version from Conventional Commits since the last tag (cumulative, timeline order) instead of the branch name')
+  .option('--sync-tags', 'Before tagging, if the computed version (or a higher one) already exists as a git tag, re-base the calculation on the highest existing tag')
   .action(async (options) => {
     try {
       // 1. Get current branch name
@@ -57,12 +58,13 @@ program
       const versionFile = options.versionFile;
       let currentVersion;
       let newVersion;
+      let recompute; // re-run the bump from a given base, preserving the active mode
       if (options.conventional) {
         currentVersion = getVersionFromGitTag();
         // Full messages (subject + body, for BREAKING CHANGE), oldest→newest.
         const raw = execSync(`git log ${range} --reverse --pretty=format:%B%x00`).toString();
         const messages = raw.split('\0').map((m) => m.trim()).filter(Boolean);
-        newVersion = computeVersionFromCommits(currentVersion, messages);
+        recompute = (base) => computeVersionFromCommits(base, messages);
       } else {
         const bumpType = parseBranchName(branchName);
         console.log(`🔍 Detected bump type: ${bumpType}`);
@@ -73,9 +75,22 @@ program
         } else {
           currentVersion = getCurrentVersion();
         }
-        newVersion = bumpVersion(currentVersion, bumpType);
+        recompute = (base) => bumpVersion(base, bumpType);
       }
+      newVersion = recompute(currentVersion);
       console.log(`📦 Version bump: ${currentVersion} → ${newVersion}`);
+
+      // Reconcile against existing tags: if the version file lags behind the tag
+      // history (the computed version or a higher one already exists), re-base on
+      // the highest existing tag so we never collide with an existing tag.
+      if (options.syncTags) {
+        const highest = getHighestVersionTag();
+        if (highest && compareVersions(highest, currentVersion) >= 0) {
+          currentVersion = highest;
+          newVersion = recompute(highest);
+          console.log(`🔁 Tags ahead of version file; recalculated from v${highest}: → ${newVersion}`);
+        }
+      }
 
       if (newVersion === currentVersion) {
         console.log('🏁 No version-affecting commits since the last tag — nothing to release.');
